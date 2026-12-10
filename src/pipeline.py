@@ -25,9 +25,9 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timezone, date
 from pathlib import Path
-
+import calendar
 import pandas as pd
 import requests
 from requests.adapters import HTTPAdapter
@@ -94,21 +94,31 @@ def month_start(months_back: int, today: datetime | None = None) -> pd.Timestamp
     return (today.to_period("M") - months_back).to_timestamp()
 
 
+
+def _iter_month_ranges(months_back: int) -> list[tuple[str, str]]:
+    """Yield (YYYY-MM-DD, YYYY-MM-DD) inclusive bounds for each month."""
+    start = month_start(months_back)
+    if isinstance(start, datetime):
+        start = start.date()
+    today = date.today()
+
+    ranges: list[tuple[str, str]] = []
+    year, month = start.year, start.month
+    while (year, month) <= (today.year, today.month):
+        last_day = calendar.monthrange(year, month)[1]
+        chunk_start = date(year, month, 1)
+        chunk_end = min(date(year, month, last_day), today)
+        ranges.append((chunk_start.isoformat(), chunk_end.isoformat()))
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+    return ranges
+
+
 def fetch_complaints(months_back: int = MONTHS_BACK) -> pd.DataFrame:
-    """Download complaints for PRODUCTS from the CFPB API as CSV.
-
-    NOTE: run this once locally (see README) before relying on the schedule.
-    If the CFPB changes its API, this is the only function that needs to change.
-    """
-    date_min = month_start(months_back).strftime("%Y-%m-%d")
-    params = [
-        ("format", "csv"),
-        ("no_aggs", "true"),
-        ("field", "all"),
-        ("sort", "created_date_desc"),
-        ("date_received_min", date_min),
-    ] + [("product", p) for p in PRODUCTS]
-
+    """Download complaints for PRODUCTS from the CFPB API as CSV in monthly chunks."""
     session = requests.Session()
     retry = Retry(
         total=4,
@@ -119,17 +129,42 @@ def fetch_complaints(months_back: int = MONTHS_BACK) -> pd.DataFrame:
     session.mount("https://", HTTPAdapter(max_retries=retry))
     session.headers["User-Agent"] = "portfolio-complaints-pipeline (personal project)"
 
-    resp = session.get(API_URL, params=params, timeout=(15, 600))
-    if not resp.ok:
-        print(f"CFPB API Error ({resp.status_code}): {resp.text}", file=sys.stderr)
-    resp.raise_for_status()
-    content_type = resp.headers.get("Content-Type", "")
-    if "json" in content_type or resp.content[:1] == b"{":
-        raise RuntimeError(
-            "CFPB API returned JSON instead of CSV. Check the API parameters in "
-            f"fetch_complaints(). Response started with: {resp.text[:200]!r}"
-        )
-    return read_complaints_csv(io.BytesIO(resp.content))
+    product_params = [("product", p) for p in PRODUCTS]
+    frames: list[pd.DataFrame] = []
+
+    for chunk_min, chunk_max in _iter_month_ranges(months_back):
+        params = [
+            ("format", "csv"),
+            ("no_aggs", "true"),
+            ("date_received_min", chunk_min),
+            ("date_received_max", chunk_max),
+        ] + product_params
+
+        resp = session.get(API_URL, params=params, timeout=(15, 600))
+        if not resp.ok:
+            print(
+                f"CFPB API Error ({resp.status_code}) for {chunk_min}..{chunk_max}: {resp.text}",
+                file=sys.stderr,
+            )
+        resp.raise_for_status()
+
+        content_type = resp.headers.get("Content-Type", "")
+        if "json" in content_type or resp.content[:1] == b"{":
+            raise RuntimeError(
+                "CFPB API returned JSON instead of CSV. Check the API parameters in "
+                f"fetch_complaints(). Response started with: {resp.text[:200]!r}"
+            )
+
+        if resp.content.strip():
+            frames.append(read_complaints_csv(io.BytesIO(resp.content)))
+
+    if not frames:
+        return pd.DataFrame()
+
+    df = pd.concat(frames, ignore_index=True)
+    if "Complaint ID" in df.columns:
+        df = df.drop_duplicates(subset=["Complaint ID"], keep="last")
+    return df
 
 
 def read_complaints_csv(source) -> pd.DataFrame:
