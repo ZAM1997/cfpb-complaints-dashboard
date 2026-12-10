@@ -44,6 +44,8 @@ API_URL = (
 # very large and would dominate every chart. Names must match the CFPB's
 # product labels exactly.
 PRODUCTS = [
+    "Credit card",
+    "Prepaid card",
     "Credit card or prepaid card",
     "Checking or savings account",
     "Mortgage",
@@ -118,6 +120,8 @@ def fetch_complaints(months_back: int = MONTHS_BACK) -> pd.DataFrame:
     session.headers["User-Agent"] = "portfolio-complaints-pipeline (personal project)"
 
     resp = session.get(API_URL, params=params, timeout=(15, 600))
+    if not resp.ok:
+        print(f"CFPB API Error ({resp.status_code}): {resp.text}", file=sys.stderr)
     resp.raise_for_status()
     content_type = resp.headers.get("Content-Type", "")
     if "json" in content_type or resp.content[:1] == b"{":
