@@ -61,10 +61,3 @@ showcase the green history.
 5. Look at the report's data freshness setting so the dashboard re-reads the Sheet
    at a sensible interval.
 
-## 6. Before you show it to anyone
-
-- Add 2–3 screenshots and a 90-second screen recording to `docs/`
-- Fill in the live link and the "hours saved" line in the README
-- Confirm the data source credit and caveats are on the dashboard
-- Keep the repo active: GitHub may switch off scheduled workflows in public repos
-  after a long stretch with no activity, so check the Actions tab now and then
