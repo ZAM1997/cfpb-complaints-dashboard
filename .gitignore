@@ -1,0 +1,10 @@
+# Secrets: never commit these
+*.json
+.env
+
+# Local outputs and caches
+output/
+__pycache__/
+.pytest_cache/
+.venv/
+.csv
